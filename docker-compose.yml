@@ -1,8 +1,8 @@
 services:
   filesystem-mcp-server:
     build:
-      context: ..
-      dockerfile: mcp_integration/Dockerfile
+      context: .
+      dockerfile: Dockerfile
     container_name: filesystem-mcp-server
     ports:
       - "127.0.0.1:${MCP_PORT:-8000}:${MCP_PORT:-8000}"
@@ -11,7 +11,7 @@ services:
     environment:
       - MCP_HOST=0.0.0.0
     volumes:
-      - ./sample_data:/app/mcp_integration/sample_data
+      - ./sample_data:/app/sample_data
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen(f'http://localhost:{os.environ.get(\"MCP_PORT\",\"8000\")}/health', timeout=3)"]
       interval: 10s

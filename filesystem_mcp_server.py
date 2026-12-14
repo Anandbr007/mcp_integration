@@ -372,5 +372,65 @@ def stop_watch(
     return fs_core.stop_watch(watch_id)
 
 
+# --- MCP resources (resource discovery: resources/list, resources/read) ------
+
+@mcp.resource("resumes://index", mime_type="application/json")
+def resumes_index() -> list[dict]:
+    """Every resume file in the sandbox with name/path/size/modified metadata."""
+    return [
+        fs_core.file_metadata(p)
+        for p in sorted(settings.ROOT_DIR.rglob("*"))
+        if p.is_file() and fs_core.is_allowed_extension(p)
+    ]
+
+
+@mcp.resource("resumes://folders", mime_type="application/json")
+def resumes_folders() -> list[str]:
+    """Top-level role folders (engineering, sales, ...) available in the sandbox."""
+    return sorted(p.name for p in settings.ROOT_DIR.iterdir() if p.is_dir())
+
+
+@mcp.resource("resumes://file/{filepath*}", mime_type="text/plain")
+def resume_file(filepath: str) -> str:
+    """Extracted text of one resume, addressed like resumes://file/engineering/backend_alice.txt."""
+    target = fs_core.resolve_within_root(filepath)
+    if not target.is_file():
+        raise FileNotFoundError(f"File not found: {filepath}")
+    return fs_core.extract_text(target)
+
+
+# --- watch_directory: single-call wrapper over start/poll/stop_watch ---------
+
+@mcp.tool
+async def watch_directory(
+    directory_path: Annotated[str, Field(description="Directory relative to the sandbox root to monitor for new resumes.")],
+    duration_seconds: Annotated[float, Field(description="How long to watch before returning, 1-60 seconds.", ge=1, le=60)] = 10,
+    recursive: Annotated[bool, Field(description="Whether to watch subdirectories too.")] = False,
+    allowed_extensions: Annotated[list[str] | None, Field(description="Optional extension filter, e.g. ['.pdf', '.docx'].")] = None,
+) -> dict:
+    """Monitor a directory for new resumes for a fixed time window, then return every new file detected. One-shot alternative to start_watch/poll_watch/stop_watch."""
+    logger.info(f"watch_directory(directory_path={directory_path!r}, duration_seconds={duration_seconds!r})")
+    started = fs_core.start_watch(directory_path, recursive, allowed_extensions, min(1.0, duration_seconds))
+    if not started.get("success", True) or "watch_id" not in started:
+        return started
+    watch_id = started["watch_id"]
+    events: list[dict] = []
+    try:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + duration_seconds
+        while loop.time() < deadline:
+            await asyncio.sleep(min(1.0, max(0.0, deadline - loop.time())))
+            events.extend(fs_core.poll_watch(watch_id).get("events", []))
+    finally:
+        fs_core.stop_watch(watch_id)
+    new_files = [e for e in events if e.get("ready")]
+    return {
+        "success": True, "directory": directory_path,
+        "watched_seconds": duration_seconds,
+        "new_files": new_files, "new_file_count": len(new_files),
+        "errors": [e for e in events if e.get("type") == "error"],
+    }
+
+
 if __name__ == "__main__":
     mcp.run(transport="http", host=settings.MCP_HOST, port=settings.MCP_PORT)

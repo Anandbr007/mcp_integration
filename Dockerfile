@@ -1,19 +1,17 @@
-# Build context is the repo root (see docker-compose.yml's build.context) --
-# this project is a uv workspace member, so dependency resolution needs the
-# workspace root pyproject.toml and the single shared uv.lock, not just this
-# subdirectory. See documentation/superpowers/plans/2026-09-23-mcp-integration-implementation.md
-# Task 6 for why.
+# Self-contained build: context is this folder (see docker-compose.yml).
 FROM ghcr.io/astral-sh/uv:python3.12-trixie-slim
 
 WORKDIR /app
-COPY . /app
 
+# Install dependencies first so Docker can cache this layer.
+COPY pyproject.toml README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --package mcp-integration --no-dev
+    uv sync --no-dev --no-install-project
+
+COPY . .
 
 ENV PATH="/app/.venv/bin:$PATH"
 ENV PYTHONUNBUFFERED=1
-WORKDIR /app/mcp_integration
 
 EXPOSE 8000
 
